@@ -1,5 +1,6 @@
 // SAP Discovery Center types
-// Public OData V2 API at https://discovery-center.cloud.sap/servicecatalog/
+// Public REST API at https://discovery-center.cloud.sap/servicecatalog/api/v1/
+// (SAP retired the old OData V2 API this replaces some time before 2026-08.)
 
 // ---------------------------------------------------------------------------
 // Search
@@ -136,26 +137,27 @@ export interface DiscoveryCenterServiceResponse {
 }
 
 // ---------------------------------------------------------------------------
-// Raw OData response shapes (internal, not exported from index)
+// Raw REST response shapes (internal, not exported from index)
 // ---------------------------------------------------------------------------
 
+// GET /search/services?q=... -- camelCase, flat array (no OData envelope).
 export interface RawServiceEntity {
-  Id: string;
-  Name: string;
-  ShortName: string;
-  ShortDesc: string;
-  Category: string;
-  AdditionalCategories: string;
-  LicenseModelType: string;
-  Provider: string;
-  Tags: string;
-  Ribbon: string;
-  IsDeprecatedService: boolean;
-  Icon: string;
-  HasSapStoreLink: boolean;
-  MaterialId: string;
-  RegionDataCenter: string;
-  ProductId: string;
+  id: string;
+  name: string;
+  shortName: string;
+  shortDesc: string;
+  category: string;
+  additionalCategories: string;
+  licenseModelType: string;
+  provider: string;
+  tags: string;
+  ribbon: string;
+  isDeprecatedService: boolean;
+  icon: string;
+  hasSapStoreLink: boolean;
+  materialId: string;
+  regionDataCenter: string;
+  productId: string;
 }
 
 export interface RawResource {
@@ -278,42 +280,40 @@ export interface RawServiceDetails {
   servicePlans: RawServicePlan[];
 }
 
-// Roadmap raw types
+// Roadmap raw types -- GET /roadmaps/by-service/{serviceId} returns this flat
+// shape directly (no more OData $expand nesting / results wrappers).
 export interface RawRoadmapDeliverable {
-  DeliveryId: string;
-  DeliveryStatus: string | null;
-  Description: string;
-  Id: number;
-  RoadmapPeriodCategory: number;
-  ServiceId: string;
-  Tags: string;
-  Title: string;
-  Type: string;
+  id: number;
+  deliveryId: string;
+  deliveryStatus: string | null;
+  description: string;
+  serviceId: string;
+  tags: string;
+  title: string;
+  type: string;
 }
 
-export interface RawRoadmapPeriodCategory {
-  Id: number;
-  Period: number;
-  Title: string;
-  RoadmapDeliverableDetails: { results: RawRoadmapDeliverable[] };
+export interface RawRoadmapCategory {
+  id: number;
+  title: string;
+  deliverables: RawRoadmapDeliverable[];
 }
 
 export interface RawRoadmapPeriod {
-  Id: number;
-  ReleasedVersions: string | null;
-  Roadmap: number;
-  Title: string;
-  RoadmapPeriodCategoryDetails: { results: RawRoadmapPeriodCategory[] };
+  id: number;
+  releasedVersions: string | null;
+  title: string;
+  categories: RawRoadmapCategory[];
 }
 
 export interface RawRoadmap {
-  Id: number;
-  ProductId: string;
-  RoadmapPeriodDetails: { results: RawRoadmapPeriod[] };
+  id: number;
+  productId: string;
+  periods: RawRoadmapPeriod[];
 }
 
 export interface RawServiceRoadmap {
-  Id: string;
-  Name: string;
-  Roadmap: number;
+  id: string;
+  name: string;
+  roadmap: RawRoadmap | null;
 }

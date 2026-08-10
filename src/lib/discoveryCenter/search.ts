@@ -1,6 +1,6 @@
 // SAP Discovery Center search
 
-import { callFunctionImport, searchCache } from "./api.js";
+import { callApi, searchCache } from "./api.js";
 import type {
   DiscoveryCenterSearchOptions,
   DiscoveryCenterSearchResponse,
@@ -10,36 +10,32 @@ import type {
 
 /**
  * Search SAP BTP services in the Discovery Center catalog.
- * Calls GetSearchedServices and applies optional client-side filters for category and license model.
+ * Calls /search/services and applies optional client-side filters for category and license model.
  */
 export async function searchDiscoveryCenter(
   options: DiscoveryCenterSearchOptions,
 ): Promise<DiscoveryCenterSearchResponse> {
-  const { query, top = 10, category, licenseModel } = options;
+  const { query } = options;
+  const top = options.top ?? 10;
+  const { category, licenseModel } = options;
 
   const clampedTop = Math.min(Math.max(top, 1), 25);
 
-  // Fetch more if we need to filter client-side
-  const fetchTop = category || licenseModel ? String(Math.min(clampedTop * 3, 50)) : String(clampedTop);
-
-  const raw = (await callFunctionImport(
-    "GetSearchedServices",
-    {
-      searchString: query,
-      top: fetchTop,
-    },
+  const raw = (await callApi(
+    "search/services",
+    { q: query },
     searchCache,
-  )) as { d: { results: RawServiceEntity[] } };
+  )) as RawServiceEntity[];
 
-  let results = raw.d.results;
+  let results = raw ?? [];
 
   // Client-side filtering (the API doesn't support these as parameters)
   if (category) {
     const lower = category.toLowerCase();
     results = results.filter(
       (s) =>
-        s.Category?.toLowerCase().includes(lower) ||
-        s.AdditionalCategories?.toLowerCase().includes(lower),
+        s.category?.toLowerCase().includes(lower) ||
+        s.additionalCategories?.toLowerCase().includes(lower),
     );
   }
 
@@ -53,11 +49,11 @@ export async function searchDiscoveryCenter(
     };
     const mapped = modelMap[licenseModel] ?? licenseModel;
     results = results.filter((s) => {
-      const models = s.LicenseModelType?.toLowerCase() ?? "";
+      const models = s.licenseModelType?.toLowerCase() ?? "";
       if (licenseModel === "free") {
         return (
           models.includes("trial") ||
-          s.Tags?.toLowerCase().includes("free tier")
+          s.tags?.toLowerCase().includes("free tier")
         );
       }
       return models.includes(mapped);
@@ -74,16 +70,16 @@ export async function searchDiscoveryCenter(
 
 function mapServiceEntity(raw: RawServiceEntity): DiscoveryCenterSearchResult {
   return {
-    id: raw.Id,
-    name: raw.Name,
-    shortName: raw.ShortName,
-    description: raw.ShortDesc,
-    category: raw.Category ?? "",
-    additionalCategories: raw.AdditionalCategories ?? "",
-    licenseModelType: raw.LicenseModelType ?? "",
-    provider: raw.Provider ?? "",
-    tags: raw.Tags ?? "",
-    ribbon: raw.Ribbon ?? "",
-    isDeprecated: raw.IsDeprecatedService ?? false,
+    id: raw.id,
+    name: raw.name,
+    shortName: raw.shortName,
+    description: raw.shortDesc,
+    category: raw.category ?? "",
+    additionalCategories: raw.additionalCategories ?? "",
+    licenseModelType: raw.licenseModelType ?? "",
+    provider: raw.provider ?? "",
+    tags: raw.tags ?? "",
+    ribbon: raw.ribbon ?? "",
+    isDeprecated: raw.isDeprecatedService ?? false,
   };
 }

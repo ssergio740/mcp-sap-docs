@@ -1,0 +1,13 @@
+services:
+  mcp-sap-docs:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        MCP_VARIANT: sap-docs
+    container_name: mcp-sap-docs
+    restart: unless-stopped
+    env_file:
+      - .env
+    ports:
+      - "8092:8090"

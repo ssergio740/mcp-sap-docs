@@ -1,6 +1,6 @@
 // SAP Discovery Center service details with pricing and roadmap
 
-import { callFunctionImport, callEntitySet, searchCache, detailsCache, roadmapCache } from "./api.js";
+import { callApi, searchCache, detailsCache, roadmapCache } from "./api.js";
 import type {
   DiscoveryCenterServiceOptions,
   DiscoveryCenterServiceResponse,
@@ -33,13 +33,12 @@ async function resolveServiceId(nameOrId: string): Promise<string> {
   if (UUID_PATTERN.test(nameOrId)) return nameOrId;
 
   // Search for the service by name
-  const raw = (await callFunctionImport(
-    "GetSearchedServices",
-    { searchString: nameOrId, top: "5" },
+  const results = (await callApi(
+    "search/services",
+    { q: nameOrId },
     searchCache,
-  )) as { d: { results: RawServiceEntity[] } };
+  )) as RawServiceEntity[];
 
-  const results = raw.d?.results;
   if (!results || results.length === 0) {
     throw new Error(`No service found matching "${nameOrId}". Use sap_discovery_center_search to find the correct service name or ID.`);
   }
@@ -47,10 +46,10 @@ async function resolveServiceId(nameOrId: string): Promise<string> {
   // Prefer exact name match (case-insensitive)
   const lower = nameOrId.toLowerCase();
   const exact = results.find(
-    (s) => s.Name?.toLowerCase() === lower || s.ShortName?.toLowerCase() === lower,
+    (s) => s.name?.toLowerCase() === lower || s.shortName?.toLowerCase() === lower,
   );
 
-  return exact?.Id ?? results[0].Id;
+  return exact?.id ?? results[0].id;
 }
 
 /**
@@ -65,19 +64,16 @@ export async function getDiscoveryCenterServiceDetails(
   // Resolve name to UUID if needed
   const serviceId = await resolveServiceId(options.serviceId);
 
-  // Fetch service details
-  const detailsRaw = (await callFunctionImport(
-    "GetServicesDetails",
-    { serviceId, currency },
+  // Fetch service details -- returned directly as the details object, no envelope
+  const details = (await callApi(
+    `services/${serviceId}`,
+    { currency },
     detailsCache,
-  )) as { d: { GetServicesDetails: string } };
+  )) as RawServiceDetails | null;
 
-  const detailsStr = detailsRaw.d.GetServicesDetails;
-  if (!detailsStr) {
+  if (!details) {
     throw new Error(`Service not found: ${options.serviceId}`);
   }
-
-  const details: RawServiceDetails = JSON.parse(detailsStr);
 
   // Fetch roadmap (if requested)
   let roadmap: ServiceRoadmap | null = null;
@@ -231,30 +227,18 @@ function formatPricingPlan(
 
 async function fetchRoadmap(serviceId: string): Promise<ServiceRoadmap | null> {
   try {
-    // Step 1: Get the roadmap reference for the service
-    const roadmapRef = (await callFunctionImport(
-      "GetRoadmapForService",
-      { serviceId },
+    // The roadmap comes back fully nested in a single call -- no separate
+    // reference lookup / $expand needed like the old OData API required.
+    const refs = (await callApi(
+      `roadmaps/by-service/${serviceId}`,
+      {},
       roadmapCache,
-    )) as { d: { results: RawServiceRoadmap[] } };
+    )) as RawServiceRoadmap[];
 
-    const refs = roadmapRef.d?.results;
-    if (!refs || refs.length === 0) return null;
+    const roadmap = refs?.[0]?.roadmap;
+    if (!roadmap) return null;
 
-    const roadmapId = refs[0].Roadmap;
-    if (!roadmapId) return null;
-
-    // Step 2: Fetch the full roadmap with expanded periods, categories, and deliverables
-    const roadmapData = (await callEntitySet(
-      `Roadmaps(${roadmapId})`,
-      {
-        $expand:
-          "RoadmapPeriodDetails/RoadmapPeriodCategoryDetails/RoadmapDeliverableDetails",
-      },
-      roadmapCache,
-    )) as { d: RawRoadmap };
-
-    return formatRoadmap(roadmapData.d);
+    return formatRoadmap(roadmap);
   } catch {
     // Many services have no roadmap; silently return null
     return null;
@@ -262,29 +246,25 @@ async function fetchRoadmap(serviceId: string): Promise<ServiceRoadmap | null> {
 }
 
 function formatRoadmap(raw: RawRoadmap): ServiceRoadmap | null {
-  if (!raw.RoadmapPeriodDetails?.results?.length) return null;
+  if (!raw.periods?.length) return null;
 
-  const periods: RoadmapPeriod[] = raw.RoadmapPeriodDetails.results.map((period) => {
-    const categories: RoadmapCategory[] = (
-      period.RoadmapPeriodCategoryDetails?.results ?? []
-    ).map((cat) => {
-      const deliverables: RoadmapDeliverable[] = (
-        cat.RoadmapDeliverableDetails?.results ?? []
-      ).map((del) => ({
-        title: del.Title,
-        description: stripHtml(del.Description ?? ""),
-        type: del.Type ?? "",
-        tags: del.Tags ?? "",
+  const periods: RoadmapPeriod[] = raw.periods.map((period) => {
+    const categories: RoadmapCategory[] = (period.categories ?? []).map((cat) => {
+      const deliverables: RoadmapDeliverable[] = (cat.deliverables ?? []).map((del) => ({
+        title: del.title,
+        description: stripHtml(del.description ?? ""),
+        type: del.type ?? "",
+        tags: del.tags ?? "",
       }));
 
       return {
-        category: cat.Title,
+        category: cat.title,
         deliverables,
       };
     });
 
     return {
-      title: period.Title,
+      title: period.title,
       categories,
     };
   });

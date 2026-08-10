@@ -1,5 +1,5 @@
-import express, { Request, Response } from "express";
-import { randomUUID } from "node:crypto";
+import express, { Request, Response, NextFunction } from "express";
+import { randomUUID, timingSafeEqual } from "node:crypto";
 import cors from "cors";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -10,7 +10,6 @@ import { logger } from "./lib/logger.js";
 import { BaseServerHandler } from "./lib/BaseServerHandler.js";
 import { getVariantConfig } from "./lib/variant.js";
 import { prefetchFeatureMatrix } from "./lib/softwareHeroes/abapFeatureMatrix.js";
-import { loadEmbeddingModel } from "./lib/embeddingSearch.js";
 
 // Version will be updated by deployment script
 const VERSION = "0.3.39";
@@ -30,6 +29,40 @@ function parseAllowedOrigins(): string[] {
   return configuredOrigins && configuredOrigins.length > 0
     ? configuredOrigins
     : DEFAULT_ALLOWED_ORIGINS;
+}
+
+// Machine-to-machine auth: only the Agente de Soporte GEB backend (holder of
+// MCP_SERVICE_TOKEN) may call /mcp. Fails closed: if the token isn't configured
+// on this deployment, every request is rejected rather than left open.
+function requireServiceToken(req: Request, res: Response, next: NextFunction) {
+  const serviceToken = process.env.MCP_SERVICE_TOKEN;
+  if (!serviceToken) {
+    res.status(503).json({
+      jsonrpc: "2.0",
+      error: { code: -32001, message: "Service unavailable: MCP_SERVICE_TOKEN is not configured" },
+      id: null,
+    });
+    return;
+  }
+
+  const header = req.headers.authorization || "";
+  const provided = header.startsWith("Bearer ") ? header.slice(7) : "";
+
+  const providedBuf = Buffer.from(provided);
+  const expectedBuf = Buffer.from(serviceToken);
+  const matches =
+    providedBuf.length === expectedBuf.length && timingSafeEqual(providedBuf, expectedBuf);
+
+  if (!matches) {
+    res.status(401).json({
+      jsonrpc: "2.0",
+      error: { code: -32001, message: "Unauthorized: missing or invalid service token" },
+      id: null,
+    });
+    return;
+  }
+
+  next();
 }
 
 
@@ -99,16 +132,8 @@ function createServer() {
 }
 
 async function main() {
-  // Initialize search system with metadata
-  BaseServerHandler.initializeMetadata();
-
   // Pre-warm the ABAP Feature Matrix (fire-and-forget, never blocks startup)
   prefetchFeatureMatrix();
-
-  // Pre-load the embedding model so the first search is fast (fire-and-forget)
-  loadEmbeddingModel().catch((err: Error) =>
-    logger.warn("embedding model pre-load failed", { error: err.message })
-  );
 
   const MCP_PORT = process.env.MCP_PORT ? parseInt(process.env.MCP_PORT, 10) : variant.server.streamablePort;
   const MCP_HOST = process.env.MCP_HOST || '127.0.0.1';
@@ -151,7 +176,7 @@ async function main() {
   });
 
   // Handle all MCP Streamable HTTP requests (GET, POST, DELETE) on a single endpoint
-  app.all('/mcp', async (req: Request, res: Response) => {
+  app.all('/mcp', requireServiceToken, async (req: Request, res: Response) => {
     const requestId = `http_${Date.now()}_${Math.random().toString(36).substr(2, 6)}`;
     logger.debug(`Received ${req.method} request to /mcp`, { 
       requestId,

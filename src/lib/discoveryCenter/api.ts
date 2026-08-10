@@ -1,10 +1,15 @@
-// SAP Discovery Center OData V2 client
-// Public API at https://discovery-center.cloud.sap/servicecatalog/ (no auth required)
+// SAP Discovery Center REST client
+// Public API at https://discovery-center.cloud.sap/servicecatalog/api/v1/ (no auth required)
+//
+// SAP retired the old OData V2 API (`/servicecatalog/GetSearchedServices` etc.) that
+// this used to call -- every request under that path now 404s. This is the REST API
+// the current discovery-center.cloud.sap frontend uses instead (found by capturing
+// its network traffic), verified working as of 2026-08.
 
 import { CONFIG } from "../config.js";
 import { TtlCache } from "../softwareHeroes/core.js";
 
-const BASE_URL = "https://discovery-center.cloud.sap/servicecatalog";
+const BASE_URL = "https://discovery-center.cloud.sap/servicecatalog/api/v1";
 
 // Separate caches for different data types with different staleness characteristics
 const searchCache = new TtlCache<unknown>(CONFIG.DISCOVERY_CENTER_CACHE_TTL_MS);
@@ -20,56 +25,9 @@ function buildCacheKey(path: string, params: Record<string, string>): string {
 }
 
 /**
- * Call a Discovery Center OData function import.
- * Parameters are passed as OData-style single-quoted values.
+ * Call a Discovery Center REST endpoint (plain JSON, standard query string encoding).
  */
-export async function callFunctionImport(
-  functionImport: string,
-  params: Record<string, string> = {},
-  cache?: TtlCache<unknown>,
-): Promise<unknown> {
-  const cacheKey = buildCacheKey(functionImport, params);
-  const cacheToUse = cache ?? detailsCache;
-
-  const cached = cacheToUse.get(cacheKey);
-  if (cached !== undefined) return cached;
-
-  // OData V2 function import params use single-quoted string values.
-  // Values must NOT be URI-encoded inside the quotes (the API rejects encoded values).
-  const queryParts = Object.entries(params).map(
-    ([key, value]) => `${key}='${value}'`,
-  );
-  queryParts.push("$format=json");
-
-  const url = `${BASE_URL}/${functionImport}?${queryParts.join("&")}`;
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), CONFIG.DISCOVERY_CENTER_TIMEOUT_MS);
-
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        Accept: "application/json",
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Discovery Center API error: ${response.status} ${response.statusText}`);
-    }
-
-    const json = await response.json();
-    cacheToUse.set(cacheKey, json);
-    return json;
-  } finally {
-    clearTimeout(timeout);
-  }
-}
-
-/**
- * Call an OData entity set or entity with $expand.
- */
-export async function callEntitySet(
+export async function callApi(
   path: string,
   params: Record<string, string> = {},
   cache?: TtlCache<unknown>,
@@ -80,10 +38,11 @@ export async function callEntitySet(
   const cached = cacheToUse.get(cacheKey);
   if (cached !== undefined) return cached;
 
-  const queryParts = Object.entries(params).map(([key, value]) => `${key}=${encodeURIComponent(value)}`);
-  queryParts.push("$format=json");
-
-  const url = `${BASE_URL}/${path}?${queryParts.join("&")}`;
+  const queryParts = Object.entries(params).map(
+    ([key, value]) => `${key}=${encodeURIComponent(value)}`,
+  );
+  const query = queryParts.length > 0 ? `?${queryParts.join("&")}` : "";
+  const url = `${BASE_URL}/${path}${query}`;
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), CONFIG.DISCOVERY_CENTER_TIMEOUT_MS);
